@@ -1,0 +1,26 @@
+# Build output
+build/
+cmake-build-*/
+out/
+*.o
+*.a
+*.so
+mindful_moments
+mindful_tests
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Logs
+*.log
+
+# Environment / secrets
+.env
+.env.local
