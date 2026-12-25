@@ -1,0 +1,1 @@
+# devchallengedec26-spectra-sdk
