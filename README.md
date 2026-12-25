@@ -1,249 +1,162 @@
-# Mindful Moments 🧘
+# Mindful Moments (C++)
 
-A meditation and breathing coach with real-time biofeedback powered by the [SmartSpectra SDK](https://github.com/Presage-Security/SmartSpectra). Get personalized guidance based on your physiological signals - no wearables required, just your camera.
+A native C++ meditation and breathing coach with real-time camera biofeedback from the [SmartSpectra SDK](https://github.com/Presage-Security/SmartSpectra). Built for the DEV `#presagechallenge`.
 
-![Mindful Moments Screenshot](assets/screenshot.png)
+The app opens the camera only after you consent, then shows live Presage signals while you follow a guided breath, box breath, or free meditation.
 
-## Features
+## Live Presage signals
 
-### Real-Time Biofeedback
-- **Breathing Waveform Visualization** - See your breathing patterns in real-time and sync with guided exercises
-- **Heart Rate Monitoring** - Track your pulse rate throughout your meditation session
-- **HRV Metrics** - Monitor RMSSD, SDNN, Mean NN, and Baevsky Stress Index to gauge relaxation progress
-- **Facial Expression Detection** - The app recognizes your emotional state to help track your meditation journey
+| Signal | How the app uses it |
+| --- | --- |
+| Breathing rate and chest waveform | Guides the session and draws a live breathing trace |
+| Pulse rate | Shows cardiovascular response during the session |
+| HRV (RMSSD, SDNN, Mean NN) | Tracks variability after the 60-second window fills |
+| Baevsky index | Relative relaxation cue from start to finish of a session |
+| Facial expressions, blink, talk | Shows the current expression and whether talking may affect breathing estimates |
+| LLM Insights | Optional natural-language check-in from buffered numeric vitals |
 
-### Guided Breathing Exercises
-- **Relaxing Breath (4-6)** - Inhale for 4 seconds, exhale for 6 seconds - proven to activate the parasympathetic nervous system
-- **Box Breathing (4-4-4-4)** - Used by Navy SEALs for stress management
-- **Free Meditation** - Follow your natural rhythm while monitoring your vitals
+These metrics are for general wellness only. They are not FDA-cleared and must not be used for diagnosis, treatment, or medical decisions.
 
-### AI-Powered Insights
-- Request personalized insights during your session
-- Get natural language analysis of your physiological metrics
-- Receive tips for deeper relaxation based on your current state
+## Demo
 
-### Session Summaries
-- Track session duration
-- View average pulse and breathing rates
-- See your stress reduction percentage from start to finish
+Record a short screen capture that shows:
 
-## Demo Video
+1. The consent screen
+2. The camera preview starting after you press `Y`
+3. Live pulse, breathing, HRV, and expression values changing
+4. The breathing waveform and pulse trend
 
-[Watch the demo video on YouTube](https://youtube.com/your-demo-link)
+Judges need to see SmartSpectra integration and at least one live Presage signal in both the public repository and the demo video.
 
-## Screenshots
+## Requirements
 
-### Main Interface
-The three-panel layout shows your camera feed with breathing guide, vital metrics with live charts, and session controls.
+- CMake 3.22.1+
+- C++20 compiler
+- OpenCV development package
+- SmartSpectra C++ SDK 3.5+
+- A Presage API key from [physiology.presagetech.com](https://physiology.presagetech.com/auth/login)
+- A webcam, or a well-lit face video for `--video`
 
-### Guided Breathing
-The animated breathing circle expands and contracts to guide your breath, with real-time feedback from your actual breathing waveform.
+Linux desktop inference uses Vulkan. The SDK package installs the loader; the machine still needs a working Vulkan driver.
 
-### Session Summary
-After each session, see your progress including stress reduction metrics.
+### Ubuntu 24.04 / Mint 22
 
-## Installation
-
-### Prerequisites
-
-| Requirement | Notes |
-|-------------|-------|
-| Node.js | v20 or higher (v24 LTS recommended) |
-| npm | v10 or higher |
-| SmartSpectra API Key | Get one free at [physiology.presagetech.com](https://physiology.presagetech.com/) |
-
-### Quick Start
-
-1. **Clone the repository**
-   ```bash
-   git clone https://github.com/YOUR_USERNAME/mindful-moments.git
-   cd mindful-moments
-   ```
-
-2. **Install dependencies**
-   ```bash
-   npm install
-   ```
-   > Note: This downloads the SmartSpectra native runtime for all supported platforms (~500MB). Only your platform's runtime is loaded at runtime.
-
-3. **Add your API key**
-   
-   Open `renderer.js` and replace the placeholder:
-   ```javascript
-   const API_KEY = 'YOUR_API_KEY_HERE';  // Replace with your actual key
-   ```
-
-4. **Run the app**
-   ```bash
-   npm start
-   ```
-
-### VS Code Users
-If using VS Code's integrated terminal, you may need to run:
 ```bash
-env -u ELECTRON_RUN_AS_NODE npm start
+./scripts/install-linux.sh
 ```
 
-## Building for Distribution
+Or follow the official [Ubuntu 24.04 guide](https://github.com/Presage-Security/SmartSpectra/blob/main/cpp/docs/linux/ubuntu-24-04.md), then:
 
-### macOS
 ```bash
-npm run dist:mac
+sudo apt install libopencv-dev
 ```
-Output: `dist/Mindful Moments-*.dmg`
+
+### macOS (Apple Silicon)
+
+```bash
+brew install smartspectra opencv cmake
+```
+
+See the [macOS quickstart](https://github.com/Presage-Security/SmartSpectra/blob/main/cpp/docs/macos.md) for signing notes. The SDK stores a device key in the Keychain.
 
 ### Windows
+
+Install the SmartSpectra ZIP from the SDK docs and point CMake at it with `-DCMAKE_PREFIX_PATH`.
+
+## Build
+
 ```bash
-npm run dist:win
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
 ```
-Output: `dist/*.exe`
 
-### Linux
+The binary is `build/mindful_moments`.
+
+## Run
+
 ```bash
-npm run dist:linux
+export SMARTSPECTRA_API_KEY="YOUR_API_KEY"
+./build/mindful_moments
 ```
-Output: `dist/*.AppImage` (requires Ubuntu 22.04+ or equivalent glibc 2.35+)
 
-## How It Works
+Useful options:
 
-Mindful Moments uses the SmartSpectra SDK to extract physiological signals from your camera feed:
+```bash
+./build/mindful_moments --list-cameras
+./build/mindful_moments --api-key=YOUR_API_KEY --disable-telemetry
+./build/mindful_moments --api-key=YOUR_API_KEY --video=/path/to/face.mp4
+./build/mindful_moments --api-key=YOUR_API_KEY --headless --accept-consent
+```
 
-1. **Video Capture** - Your webcam captures video of your face and upper body
-2. **On-Device Processing** - The SmartSpectra SDK analyzes subtle color changes in your skin and chest movements
-3. **Signal Extraction** - Pulse rate, breathing patterns, and facial expressions are computed locally
-4. **Biofeedback Display** - Real-time visualization helps you sync with breathing exercises
-5. **AI Insights** (Optional) - Numeric metrics can be sent to an LLM for natural language analysis
+### Controls
 
-### Presage Signals Used
+| Key | Action |
+| --- | --- |
+| `Y` | Accept camera consent |
+| `N` / `Q` | Decline consent or quit |
+| `1` / `2` / `3` | Relaxing breath, box breathing, or free meditation |
+| `Space` | Start or end a session |
+| `I` | Request an LLM Insight |
+| `Q` or `Esc` | Quit |
 
-| Signal | Use in App |
-|--------|-----------|
-| **Breathing Rate** | Guides breathing exercises, tracks progress |
-| **Breathing Waveform** | Real-time biofeedback visualization |
-| **Pulse Rate** | Monitors cardiovascular response to meditation |
-| **HRV (RMSSD, SDNN, Mean NN)** | Tracks parasympathetic activation |
-| **Baevsky Stress Index** | Measures stress reduction over session |
-| **Facial Expressions** | Detects emotional state changes |
+Sit still, keep your face and upper chest visible, and use even lighting. Pulse rate usually appears after about 12 seconds. Breathing rate needs about 30 seconds. HRV needs about 60 seconds.
+
+## Project layout
+
+```
+src/main.cpp       CLI, consent, and the session loop
+src/session.cpp    SmartSpectra C++ SDK integration
+src/ui.cpp         OpenCV dashboard
+CMakeLists.txt     Links SmartSpectra::SDK and OpenCV
+```
+
+The integration requests `BreathingMetrics()`, `CardioMetrics()`, and `FaceMetrics()`, then reads pulse, breathing, HRV, and expressions from `SetOnMetrics`. Preview frames come from `SetOnVideoOutput`. Insights use `RequestInsight` and `SetOnInsight`.
 
 ## Consent and Data Handling
 
-### What Data is Collected
+### Camera consent
 
-**Processed Locally (never leaves your device):**
-- Raw video frames from your camera
-- Computed physiological signals (pulse, breathing, HRV)
-- Facial landmark coordinates
-- Session statistics
+The camera does not start until you accept the on-screen consent prompt (`Y`) or, in headless mode, type `YES` / pass `--accept-consent`. Declining exits without opening the camera.
 
-**SDK Telemetry (sent to Presage, opt-out available):**
-- Session performance summaries (no raw video or vitals values)
-- Device readiness diagnostic reports
-- SDK version and platform information
-- See [SmartSpectra Telemetry & Privacy](https://github.com/Presage-Security/SmartSpectra/blob/main/docs/telemetry-and-privacy.md) for full details
+### What stays on the device
 
-**LLM Insights (optional, user-initiated):**
-- When you click "Ask for Insight", numeric metrics (not video) are sent to Presage's analytics gateway
-- The gateway forwards metrics to an LLM for natural language analysis
-- No raw video or images are ever transmitted
+- Raw camera frames
+- Derived pulse, breathing, HRV, and expression values shown in the UI
+- Session averages held in memory for the summary screen
 
-### How to Disable Telemetry
+The app does not write video, vitals, or session history to disk. Closing the app discards in-memory session data.
 
-To disable SDK telemetry, modify `renderer.js`:
-```javascript
-sdk = new SmartSpectraSDK({
-    apiKey: API_KEY,
-    requestedMetrics: [...],
-    enableTelemetry: false,  // Add this line
-});
-```
+The SDK may cache device-key material under `~/.cache/mindful-moments` because C++ apps must call `Preconfigure()` before requesting cardio metrics that use encrypted models.
 
-### Data Storage and Retention
+### Optional sharing
 
-- **Local Storage**: Session data is kept only in memory and cleared when you close the app
-- **No Cloud Storage**: This app does not store any data to cloud services
-- **No Account Required**: The app works offline (except for LLM Insights)
-- **SDK Telemetry Retention**: Governed by [Presage's Privacy Policy](https://api.physiology.presagetech.com/privacypolicy)
+**LLM Insights** are off until you press `I`. When requested, the SDK sends buffered numeric metrics (pulse rate, HRV, breathing rate) and the prompt to Presage, which forwards them to a language model. Raw video and face images are not sent. Insights can be wrong; treat them as general wellness comments.
 
-### Camera Permission
+**SDK telemetry** is on by default. It sends session summaries and device-readiness diagnostics to Presage. Reports can include platform context and free-text diagnostics, and authenticated requests can be correlated with an account or device. Telemetry does not include raw video or measured vitals. Disable it with `--disable-telemetry`, which sets `enable_telemetry = false`. Details: [SDK Telemetry & Privacy](https://github.com/Presage-Security/SmartSpectra/blob/main/docs/telemetry-and-privacy.md).
 
-- The app requests camera permission on first launch
-- On macOS, the system shows a permission dialog
-- Permission can be revoked at any time in System Settings
-- The app displays a consent banner explaining data usage before accessing the camera
+### Retention and deletion
 
-### Important Disclaimers
+- App session data: deleted when the process exits
+- SDK cache: remove `~/.cache/mindful-moments` to delete local SDK cache files
+- Telemetry and insight retention: governed by [Presage's privacy policy](https://api.physiology.presagetech.com/privacypolicy)
 
-> **This app is for general wellness and informational purposes only.**
-> 
-> - The measurements are NOT medical devices and have NOT been cleared by the FDA
-> - Do NOT use this app for medical diagnosis or treatment decisions
-> - The app does NOT make health claims or diagnoses
-> - LLM Insights are AI-generated and may be inaccurate - always consult healthcare professionals for medical advice
-> - This app does NOT perform covert or non-consensual monitoring
+### Not allowed uses
 
-## Technical Architecture
-
-```
-┌─────────────────────────────────────────────────────────┐
-│                    Electron App                          │
-├──────────────────┬──────────────────┬───────────────────┤
-│   Main Process   │     Preload      │  Renderer Process │
-│                  │                  │                   │
-│  - Window mgmt   │  - IPC bridge    │  - UI/Charts      │
-│  - Permissions   │  - Security      │  - SDK control    │
-│  - SDK binding   │                  │  - Biofeedback    │
-└────────┬─────────┴────────┬─────────┴─────────┬─────────┘
-         │                  │                   │
-         └──────────────────┴───────────────────┘
-                            │
-              ┌─────────────▼─────────────┐
-              │   @smartspectra/node-sdk  │
-              │                           │
-              │  - Video frame processing │
-              │  - Vitals extraction      │
-              │  - Face analysis          │
-              │  - LLM Insights           │
-              └───────────────────────────┘
-```
-
-## Project Structure
-
-```
-mindful-moments/
-├── main.js           # Electron main process
-├── renderer.js       # Renderer logic & SDK integration
-├── index.html        # UI structure
-├── styles.css        # Styling
-├── package.json      # Dependencies & build config
-├── build/
-│   └── entitlements.mac.plist  # macOS permissions
-├── dist/             # Build output
-└── assets/           # Screenshots & media
-```
+This project does not diagnose, treat, or make medical decisions. It does not run hidden or non-consensual monitoring.
 
 ## Troubleshooting
 
-| Issue | Solution |
-|-------|----------|
-| App exits immediately | Run with `env -u ELECTRON_RUN_AS_NODE npm start` |
-| "Authentication failed" | Check your API key in `renderer.js` |
-| Camera not working | Grant camera permission in system settings |
-| No HRV metrics | Wait 60 seconds - HRV requires a full analysis window |
-| Charts empty | Ensure your face and upper chest are visible |
-
-## Contributing
-
-Contributions are welcome! Please feel free to submit a Pull Request.
+| Symptom | What to try |
+| --- | --- |
+| CMake cannot find SmartSpectra | Confirm `pkg-config --modversion SmartSpectra` and that the SDK installed under `/usr/local` |
+| Authentication failed | Check the API key and network access |
+| Linux keyring prompt on first start | Unlock or create the login keyring so the SDK can store its device key |
+| No camera | Run `--list-cameras`, or pass `--video` |
+| Empty HRV values | Wait for the 60-second HRV window |
+| Talking disrupts breathing | Stay quiet during guided breathing |
 
 ## License
 
-MIT License - see [LICENSE](LICENSE) file for details.
+MIT. See [LICENSE](LICENSE).
 
-## Acknowledgments
-
-- [SmartSpectra SDK](https://github.com/Presage-Security/SmartSpectra) by Presage Technologies
-- Built for the [DEV Presage Challenge](https://dev.to/challenges/presage)
-
----
-
-**Built with ❤️ for the #presagechallenge**
+SmartSpectra is provided by Presage Technologies under its own license.

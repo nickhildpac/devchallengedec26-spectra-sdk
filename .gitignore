@@ -1,7 +1,14 @@
-# Dependencies
-node_modules/
-
 # Build output
+build/
+cmake-build-*/
+out/
+*.o
+*.a
+*.so
+mindful_moments
+
+# Leftover Electron artifacts from earlier prototypes
+node_modules/
 dist/
 *.bundle.js
 
@@ -17,17 +24,7 @@ Thumbs.db
 
 # Logs
 *.log
-npm-debug.log*
 
-# Environment
+# Environment / secrets
 .env
 .env.local
-
-# Electron builder
-release/
-*.dmg
-*.exe
-*.AppImage
-*.snap
-*.deb
-*.rpm
