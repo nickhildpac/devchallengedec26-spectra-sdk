@@ -6,11 +6,7 @@ out/
 *.a
 *.so
 mindful_moments
-
-# Leftover Electron artifacts from earlier prototypes
-node_modules/
-dist/
-*.bundle.js
+mindful_tests
 
 # OS files
 .DS_Store

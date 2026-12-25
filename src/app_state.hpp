@@ -38,9 +38,10 @@ struct AppState {
     bool validation_ok = false;
     std::string error_text;
     std::string insight_text =
-        "Insights appear after a session starts. Press I to ask for a wellness check-in.";
+        "Automatic vitals check-ins may appear here. Press I to ask for a wellness insight.";
     bool insight_pending = false;
     int32_t pending_insight_id = 0;
+    bool insight_user_reply = false;
 
     std::optional<float> pulse_bpm;
     std::optional<float> breathing_rate;
@@ -48,7 +49,7 @@ struct AppState {
     std::optional<double> sdnn;
     std::optional<double> mean_nn;
     std::optional<double> baevsky;
-    std::string expression_label = "Neutral";
+    std::string expression_label = "--";
     float expression_confidence = 0.0f;
     bool blinking = false;
     bool talking = false;

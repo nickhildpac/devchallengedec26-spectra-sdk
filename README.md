@@ -11,9 +11,9 @@ The app opens the camera only after you consent, then shows live Presage signals
 | Breathing rate and chest waveform | Guides the session and draws a live breathing trace |
 | Pulse rate | Shows cardiovascular response during the session |
 | HRV (RMSSD, SDNN, Mean NN) | Tracks variability after the 60-second window fills |
-| Baevsky index | Relative relaxation cue from start to finish of a session |
+| Baevsky index | Relative relaxation cue from the first stable reading to the last |
 | Facial expressions, blink, talk | Shows the current expression and whether talking may affect breathing estimates |
-| LLM Insights | Optional natural-language check-in from buffered numeric vitals |
+| LLM Insights | Natural-language check-ins from buffered numeric vitals |
 
 These metrics are for general wellness only. They are not FDA-cleared and must not be used for diagnosis, treatment, or medical decisions.
 
@@ -33,6 +33,7 @@ Judges need to see SmartSpectra integration and at least one live Presage signal
 - CMake 3.22.1+
 - C++20 compiler
 - OpenCV development package
+- X11 development headers on Linux (`libx11-dev`), used to detect when the window is closed
 - SmartSpectra C++ SDK 3.5+
 - A Presage API key from [physiology.presagetech.com](https://physiology.presagetech.com/auth/login)
 - A webcam, or a well-lit face video for `--video`
@@ -68,9 +69,10 @@ Install the SmartSpectra ZIP from the SDK docs and point CMake at it with `-DCMA
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
+ctest --test-dir build --output-on-failure
 ```
 
-The binary is `build/mindful_moments`.
+The binary is `build/mindful_moments`. Unit checks that do not need a camera live in `build/mindful_tests`.
 
 ## Run
 
@@ -79,14 +81,18 @@ export SMARTSPECTRA_API_KEY="YOUR_API_KEY"
 ./build/mindful_moments
 ```
 
+Prefer the environment variable so the key is not written into shell history or process listings.
+
 Useful options:
 
 ```bash
 ./build/mindful_moments --list-cameras
-./build/mindful_moments --api-key=YOUR_API_KEY --disable-telemetry
-./build/mindful_moments --api-key=YOUR_API_KEY --video=/path/to/face.mp4
-./build/mindful_moments --api-key=YOUR_API_KEY --headless --accept-consent
+./build/mindful_moments --disable-telemetry
+./build/mindful_moments --video=/path/to/face.mp4
+./build/mindful_moments --headless --accept-consent
 ```
+
+`--accept-consent` is rejected unless `--headless` is also set.
 
 ### Controls
 
@@ -96,41 +102,45 @@ Useful options:
 | `N` / `Q` | Decline consent or quit |
 | `1` / `2` / `3` | Relaxing breath, box breathing, or free meditation |
 | `Space` | Start or end a session |
-| `I` | Request an LLM Insight |
+| `I` | Request an extra LLM Insight |
 | `Q` or `Esc` | Quit |
 
-Sit still, keep your face and upper chest visible, and use even lighting. Pulse rate usually appears after about 12 seconds. Breathing rate needs about 30 seconds. HRV needs about 60 seconds.
+Sit still, keep your face and upper chest visible, and use even lighting. Pulse rate usually appears after about 12 seconds. Breathing rate needs about 30 seconds. HRV needs about 60 seconds. Session summaries use only readings the SDK marks stable.
 
 ## Project layout
 
 ```
 src/main.cpp       CLI, consent, and the session loop
+src/cli.cpp        Argument parsing
 src/session.cpp    SmartSpectra C++ SDK integration
+src/metrics.cpp    Metric and insight application to session state
 src/ui.cpp         OpenCV dashboard
+src/breathing.cpp  Guided breathing cues
+tests/test_main.cpp Camera-free checks for CLI, cues, wrapping, and metrics
 CMakeLists.txt     Links SmartSpectra::SDK and OpenCV
 ```
 
-The integration requests `BreathingMetrics()`, `CardioMetrics()`, and `FaceMetrics()`, then reads pulse, breathing, HRV, and expressions from `SetOnMetrics`. Preview frames come from `SetOnVideoOutput`. Insights use `RequestInsight` and `SetOnInsight`.
+The integration requests `BreathingMetrics()`, `CardioMetrics()`, and `FaceMetrics()`, then reads pulse, breathing, HRV, and expressions from `SetOnMetrics`. Preview frames come from `SetOnVideoOutput`. Insights, both automatic and on-demand, arrive through `SetOnInsight`.
 
 ## Consent and Data Handling
 
 ### Camera consent
 
-The camera does not start until you accept the on-screen consent prompt (`Y`) or, in headless mode, type `YES` / pass `--accept-consent`. Declining exits without opening the camera.
+The camera does not start until you accept the on-screen consent prompt (`Y`) or, in headless mode, type `YES` / pass `--headless --accept-consent`. Declining exits without opening the camera. Closing the consent window also declines.
 
 ### What stays on the device
 
 - Raw camera frames
-- Derived pulse, breathing, HRV, and expression values shown in the UI
+- Facial expression labels shown in the UI
 - Session averages held in memory for the summary screen
 
 The app does not write video, vitals, or session history to disk. Closing the app discards in-memory session data.
 
 The SDK may cache device-key material under `~/.cache/mindful-moments` because C++ apps must call `Preconfigure()` before requesting cardio metrics that use encrypted models.
 
-### Optional sharing
+### What leaves the device
 
-**LLM Insights** are off until you press `I`. When requested, the SDK sends buffered numeric metrics (pulse rate, HRV, breathing rate) and the prompt to Presage, which forwards them to a language model. Raw video and face images are not sent. Insights can be wrong; treat them as general wellness comments.
+**LLM Insights** run during every live session. The SDK automatically sends buffered pulse, HRV, and breathing numbers to Presage when those signals stabilize, and again about every 60 seconds. Pressing `I` requests an extra check-in and also sends those buffered numbers plus the prompt. Raw video and face images are not sent. The published SDK docs do not describe a switch that turns the automatic uploads off. Insights can be wrong; treat them as general wellness comments. See [LLM Insights](https://github.com/Presage-Security/SmartSpectra/blob/main/docs/llm-insights/index.md).
 
 **SDK telemetry** is on by default. It sends session summaries and device-readiness diagnostics to Presage. Reports can include platform context and free-text diagnostics, and authenticated requests can be correlated with an account or device. Telemetry does not include raw video or measured vitals. Disable it with `--disable-telemetry`, which sets `enable_telemetry = false`. Details: [SDK Telemetry & Privacy](https://github.com/Presage-Security/SmartSpectra/blob/main/docs/telemetry-and-privacy.md).
 
@@ -152,11 +162,11 @@ This project does not diagnose, treat, or make medical decisions. It does not ru
 | Authentication failed | Check the API key and network access |
 | Linux keyring prompt on first start | Unlock or create the login keyring so the SDK can store its device key |
 | No camera | Run `--list-cameras`, or pass `--video` |
-| Empty HRV values | Wait for the 60-second HRV window |
+| Empty HRV values | Wait for the 60-second HRV window and a stable reading |
 | Talking disrupts breathing | Stay quiet during guided breathing |
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+Apache License 2.0. See [LICENSE](LICENSE). This matches the license already on the default branch.
 
 SmartSpectra is provided by Presage Technologies under its own license.

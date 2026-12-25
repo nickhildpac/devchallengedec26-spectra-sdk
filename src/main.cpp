@@ -13,6 +13,12 @@
 #include <opencv2/imgcodecs.hpp>
 #include <smartspectra/smartspectra.h>
 
+#ifdef MINDFUL_USE_X11
+#include <X11/Xlib.h>
+#include <X11/Xutil.h>
+#endif
+
+#include "cli.hpp"
 #include "session.hpp"
 #include "ui.hpp"
 
@@ -24,73 +30,13 @@ void HandleSignal(int) {
     g_stop = true;
 }
 
-struct Options {
-    std::string api_key;
-    std::string video_path;
-    bool headless = false;
-    bool list_cameras = false;
-    bool enable_telemetry = true;
-    bool accept_consent = false;
-    bool help = false;
-    std::string dump_ui;
-};
-
-void PrintHelp() {
-    std::cout
-        << "Mindful Moments — C++ meditation coach using SmartSpectra\n\n"
-        << "Usage:\n"
-        << "  mindful_moments --api-key=KEY [options]\n"
-        << "  SMARTSPECTRA_API_KEY=KEY mindful_moments [options]\n\n"
-        << "Options:\n"
-        << "  --api-key=KEY           Presage Physiology API key\n"
-        << "  --video=PATH            Replay a video file instead of the camera\n"
-        << "  --headless              Run without an OpenCV window\n"
-        << "  --list-cameras          Print discovered cameras and exit\n"
-        << "  --disable-telemetry     Opt out of SmartSpectra SDK telemetry\n"
-        << "  --accept-consent        Skip the on-screen consent prompt (headless)\n"
-        << "  --dump-ui=DIR           Write consent/ready/session screens to DIR and exit\n"
-        << "  --help                  Show this help\n";
-}
-
-bool StartsWith(const std::string& value, const std::string& prefix) {
-    return value.rfind(prefix, 0) == 0;
-}
-
-Options ParseArgs(int argc, char** argv) {
-    Options options;
-    if (const char* env = std::getenv("SMARTSPECTRA_API_KEY")) {
-        options.api_key = env;
-    }
-    for (int i = 1; i < argc; ++i) {
-        const std::string arg = argv[i];
-        if (arg == "--help" || arg == "-h") {
-            options.help = true;
-        } else if (arg == "--headless") {
-            options.headless = true;
-        } else if (arg == "--list-cameras") {
-            options.list_cameras = true;
-        } else if (arg == "--disable-telemetry") {
-            options.enable_telemetry = false;
-        } else if (arg == "--accept-consent") {
-            options.accept_consent = true;
-        } else if (StartsWith(arg, "--api-key=")) {
-            options.api_key = arg.substr(std::string("--api-key=").size());
-        } else if (StartsWith(arg, "--video=")) {
-            options.video_path = arg.substr(std::string("--video=").size());
-        } else if (StartsWith(arg, "--dump-ui=")) {
-            options.dump_ui = arg.substr(std::string("--dump-ui=").size());
-        } else if (arg == "--api-key" && i + 1 < argc) {
-            options.api_key = argv[++i];
-        } else if (arg == "--video" && i + 1 < argc) {
-            options.video_path = argv[++i];
-        } else if (!StartsWith(arg, "-") && options.api_key.empty()) {
-            options.api_key = arg;
-        } else {
-            std::cerr << "Unknown argument: " << arg << '\n';
-            options.help = true;
-        }
-    }
-    return options;
+void InstallSignalHandlers() {
+    struct sigaction action {};
+    action.sa_handler = HandleSignal;
+    sigemptyset(&action.sa_mask);
+    action.sa_flags = 0;
+    sigaction(SIGINT, &action, nullptr);
+    sigaction(SIGTERM, &action, nullptr);
 }
 
 void PrintConsent() {
@@ -99,7 +45,10 @@ void PrintConsent() {
         << "and facial expression for a wellness session.\n"
         << "- Video is processed on this device and is not stored by the app.\n"
         << "- Session numbers stay in memory and are discarded on exit.\n"
-        << "- Optional LLM Insights send numeric vitals and your prompt to Presage.\n"
+        << "- While a session runs, SmartSpectra automatically sends pulse, HRV,\n"
+        << "  and breathing numbers to Presage for LLM Insights. Pressing I asks\n"
+        << "  for an extra check-in. There is no documented switch to turn those\n"
+        << "  uploads off. Raw video and face images are not sent.\n"
         << "- SDK telemetry is on unless you pass --disable-telemetry.\n"
         << "- This is not a medical device and does not diagnose or treat.\n\n";
 }
@@ -120,12 +69,78 @@ int ListCameras() {
     return 0;
 }
 
+#ifdef MINDFUL_USE_X11
+bool FindNamedWindow(Display* display, Window window, const std::string& title, bool* viewable) {
+    char* name = nullptr;
+    if (XFetchName(display, window, &name) && name != nullptr) {
+        const bool match = title == name;
+        XFree(name);
+        if (match) {
+            XWindowAttributes attrs{};
+            if (XGetWindowAttributes(display, window, &attrs) != 0) {
+                *viewable = attrs.map_state == IsViewable;
+            }
+            return true;
+        }
+    }
+
+    Window root = 0;
+    Window parent = 0;
+    Window* children = nullptr;
+    unsigned int child_count = 0;
+    if (XQueryTree(display, window, &root, &parent, &children, &child_count) == 0) {
+        return false;
+    }
+    bool found = false;
+    for (unsigned int i = 0; i < child_count && !found; ++i) {
+        found = FindNamedWindow(display, children[i], title, viewable);
+    }
+    if (children != nullptr) {
+        XFree(children);
+    }
+    return found;
+}
+
+bool LinuxWindowViewable(const std::string& title) {
+    Display* display = XOpenDisplay(nullptr);
+    if (display == nullptr) {
+        return true;
+    }
+    bool viewable = false;
+    const bool found = FindNamedWindow(display, DefaultRootWindow(display), title, &viewable);
+    XCloseDisplay(display);
+    return found && viewable;
+}
+#endif
+
+bool WindowClosed(const std::string& window, bool* seen_visible) {
+    if (cv::getWindowProperty(window, cv::WND_PROP_VISIBLE) < 1) {
+        return *seen_visible;
+    }
+#ifdef MINDFUL_USE_X11
+    // OpenCV's Qt backend can keep reporting a closed window as visible, and the
+    // next imshow call does not bring that window back.
+    if (LinuxWindowViewable(window)) {
+        *seen_visible = true;
+        return false;
+    }
+    return *seen_visible;
+#else
+    *seen_visible = true;
+    return false;
+#endif
+}
+
 bool WaitForGuiConsent() {
     const std::string window = "Mindful Moments";
     cv::namedWindow(window, cv::WINDOW_NORMAL);
-    cv::resizeWindow(window, 1100, 720);
+    cv::resizeWindow(window, 1100, 760);
+    bool seen_visible = false;
     while (!g_stop) {
         cv::imshow(window, mindful::RenderConsent());
+        if (WindowClosed(window, &seen_visible)) {
+            return false;
+        }
         const int key = cv::waitKey(30) & 0xFF;
         if (key == 'y' || key == 'Y') {
             return true;
@@ -141,7 +156,7 @@ bool WaitForCliConsent() {
     PrintConsent();
     std::cout << "Type YES to consent: " << std::flush;
     std::string answer;
-    if (!std::getline(std::cin, answer)) {
+    if (!std::getline(std::cin, answer) || g_stop) {
         return false;
     }
     return answer == "YES" || answer == "yes" || answer == "Y" || answer == "y";
@@ -180,6 +195,7 @@ int RunGui(mindful::Session& session) {
     cv::namedWindow(window, cv::WINDOW_NORMAL);
     cv::resizeWindow(window, 1400, 860);
     session.SetScreen(mindful::AppScreen::kReady);
+    bool seen_visible = false;
 
     bool running_loop = true;
     std::atomic<bool> start_in_progress{false};
@@ -199,6 +215,10 @@ int RunGui(mindful::Session& session) {
             cv::imshow(window, mindful::RenderReady(state));
         } else {
             cv::imshow(window, mindful::RenderFrame(state));
+        }
+        if (WindowClosed(window, &seen_visible)) {
+            running_loop = false;
+            break;
         }
 
         const int key = cv::waitKey(20) & 0xFF;
@@ -230,24 +250,27 @@ int RunGui(mindful::Session& session) {
             }
         } else if (state.screen == mindful::AppScreen::kRunning ||
                    state.screen == mindful::AppScreen::kStarting) {
-            if (key == ' ' && !start_in_progress.load()) {
-                session.Stop();
-            } else if (key == 'i' || key == 'I') {
-                std::string error;
-                const std::string prompt =
-                    "Give a short wellness check-in for this meditation session. "
-                    "Comment on breathing pace, pulse steadiness, and relaxation cues. "
-                    "Do not diagnose or give medical advice.";
-                if (!session.RequestInsight(prompt, &error)) {
-                    std::cerr << error << '\n';
+            if (!start_in_progress.load()) {
+                if (key == ' ') {
+                    session.Stop();
+                } else if (key == 'i' || key == 'I') {
+                    std::string error;
+                    const std::string prompt =
+                        "Give a short wellness check-in for this meditation session. "
+                        "Comment on breathing pace, pulse steadiness, and relaxation cues. "
+                        "Do not diagnose or give medical advice.";
+                    if (!session.RequestInsight(prompt, &error)) {
+                        session.SetInsightText("Insight request failed: " + error);
+                        std::cerr << error << '\n';
+                    }
                 }
-            }
-            if (session.HasFailed()) {
-                session.Stop();
-            }
-            if (!session.IsRunning() && state.screen == mindful::AppScreen::kRunning &&
-                state.session_elapsed_ms > 2000) {
-                session.Stop();
+                if (session.HasFailed()) {
+                    session.Stop();
+                }
+                if (!session.IsRunning() && state.screen == mindful::AppScreen::kRunning &&
+                    state.session_elapsed_ms > 2000) {
+                    session.Stop();
+                }
             }
         } else if (state.screen == mindful::AppScreen::kSummary) {
             if (key == ' ') {
@@ -265,10 +288,21 @@ int RunGui(mindful::Session& session) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    std::signal(SIGINT, HandleSignal);
-    const Options options = ParseArgs(argc, argv);
+    InstallSignalHandlers();
+
+    std::vector<std::string> args;
+    args.reserve(static_cast<size_t>(std::max(argc - 1, 0)));
+    for (int i = 1; i < argc; ++i) {
+        args.emplace_back(argv[i]);
+    }
+    const mindful::Options options = mindful::ParseArgs(args, std::getenv("SMARTSPECTRA_API_KEY"));
+    if (!options.ok) {
+        std::cerr << options.error << '\n';
+        mindful::PrintHelp();
+        return 1;
+    }
     if (options.help) {
-        PrintHelp();
+        mindful::PrintHelp();
         return 0;
     }
     if (options.list_cameras) {
@@ -293,6 +327,9 @@ int main(int argc, char** argv) {
         live.baevsky = 72.0;
         live.expression_label = "Calm / Happy";
         live.session_elapsed_ms = 45000;
+        live.insight_text =
+            "Breathing looks slower and steadier. This is a sample check-in with a long "
+            "sentence so the panel can show wrapping and ASCII punctuation like quotes.";
         for (int i = 0; i < 80; ++i) {
             live.breathing_trace.push_back({i * 33000, std::sin(i / 6.0f)});
             live.pulse_trace.push_back({i * 250000, 66.0f + std::sin(i / 8.0f)});
@@ -303,7 +340,7 @@ int main(int argc, char** argv) {
         live.breathing_samples = {8, 9, 8};
         live.initial_baevsky = 90;
         live.final_baevsky = 70;
-        live.insight_text = "Breathing looks slower and steadier than at the start of the session.";
+        live.error_text = "Session stopped after a network error while measuring.";
         cv::imwrite(options.dump_ui + "/summary.png", mindful::RenderFrame(live));
         std::cout << "Wrote UI screens to " << options.dump_ui << '\n';
         return 0;
@@ -312,8 +349,8 @@ int main(int argc, char** argv) {
     std::cout << "SmartSpectra SDK " << presage::smartspectra::SmartSpectra::version << '\n';
 
     if (options.api_key.empty()) {
-        std::cerr << "Missing API key. Pass --api-key=KEY or set SMARTSPECTRA_API_KEY.\n";
-        PrintHelp();
+        std::cerr << "Missing API key. Set SMARTSPECTRA_API_KEY.\n";
+        mindful::PrintHelp();
         return 1;
     }
 

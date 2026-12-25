@@ -9,6 +9,8 @@
 
 #include <opencv2/imgproc.hpp>
 
+#include "breathing.hpp"
+
 namespace mindful {
 namespace {
 
@@ -23,8 +25,8 @@ const cv::Scalar kWarn(77, 183, 255);
 
 void Put(cv::Mat& canvas, const std::string& text, cv::Point origin, double scale,
          const cv::Scalar& color, int thickness = 1) {
-    cv::putText(canvas, text, origin, cv::FONT_HERSHEY_SIMPLEX, scale, color, thickness,
-                cv::LINE_AA);
+    cv::putText(canvas, ToDisplayText(text), origin, cv::FONT_HERSHEY_SIMPLEX, scale, color,
+                thickness, cv::LINE_AA);
 }
 
 std::string FormatNumber(double value, int decimals) {
@@ -55,26 +57,15 @@ void DrawPanel(cv::Mat& canvas, cv::Rect rect) {
 
 void DrawWrapped(cv::Mat& canvas, const std::string& text, cv::Rect box, double scale,
                  const cv::Scalar& color) {
-    std::istringstream words(text);
-    std::string word;
-    std::string line;
-    int y = box.y + 22;
     const int max_chars = std::max(18, box.width / 9);
-    while (words >> word) {
-        const std::string candidate = line.empty() ? word : line + " " + word;
-        if (static_cast<int>(candidate.size()) > max_chars) {
-            Put(canvas, line, {box.x, y}, scale, color);
-            y += static_cast<int>(28 * scale / 0.5);
-            line = word;
-            if (y > box.y + box.height - 8) {
-                return;
-            }
-        } else {
-            line = candidate;
-        }
-    }
-    if (!line.empty() && y <= box.y + box.height - 8) {
+    const int line_height = std::max(16, static_cast<int>(28 * scale / 0.5));
+    const int max_lines = std::max(1, (box.height - 8) / line_height);
+    bool truncated = false;
+    const auto lines = WrapLines(text, max_chars, max_lines, &truncated);
+    int y = box.y + 22;
+    for (const auto& line : lines) {
         Put(canvas, line, {box.x, y}, scale, color);
+        y += line_height;
     }
 }
 
@@ -109,46 +100,19 @@ void DrawTrace(cv::Mat& canvas, cv::Rect box, const std::deque<TracePoint>& trac
     cv::polylines(canvas, pts, false, color, 2, cv::LINE_AA);
 }
 
-struct BreathCue {
-    const char* label = "Ready";
-    float scale = 1.0f;
-};
-
-BreathCue CueFor(BreathingMode mode, int64_t elapsed_ms) {
-    if (mode == BreathingMode::kFree) {
-        return {"Follow your breath", 1.0f};
+void DrawLetterboxed(cv::Mat& canvas, cv::Rect box, const cv::Mat& frame) {
+    if (frame.empty() || box.width <= 0 || box.height <= 0) {
+        return;
     }
-
-    struct Phase {
-        const char* label;
-        int seconds;
-        float from;
-        float to;
-    };
-
-    const Phase guided[] = {{"Inhale", 4, 1.0f, 1.28f}, {"Exhale", 6, 1.28f, 1.0f}};
-    const Phase box[] = {{"Inhale", 4, 1.0f, 1.28f},
-                         {"Hold", 4, 1.28f, 1.28f},
-                         {"Exhale", 4, 1.28f, 1.0f},
-                         {"Hold", 4, 1.0f, 1.0f}};
-
-    const Phase* phases = mode == BreathingMode::kBox ? box : guided;
-    const int count = mode == BreathingMode::kBox ? 4 : 2;
-    int cycle = 0;
-    for (int i = 0; i < count; ++i) {
-        cycle += phases[i].seconds;
-    }
-    int t = static_cast<int>((elapsed_ms / 1000) % cycle);
-    for (int i = 0; i < count; ++i) {
-        if (t < phases[i].seconds) {
-            const float u = phases[i].seconds == 0
-                                ? 0.0f
-                                : static_cast<float>(t) / static_cast<float>(phases[i].seconds);
-            return {phases[i].label, phases[i].from + (phases[i].to - phases[i].from) * u};
-        }
-        t -= phases[i].seconds;
-    }
-    return {"Breathe", 1.0f};
+    const double scale = std::min(static_cast<double>(box.width) / frame.cols,
+                                  static_cast<double>(box.height) / frame.rows);
+    const int fitted_w = std::max(1, static_cast<int>(std::lround(frame.cols * scale)));
+    const int fitted_h = std::max(1, static_cast<int>(std::lround(frame.rows * scale)));
+    cv::Mat fitted;
+    cv::resize(frame, fitted, {fitted_w, fitted_h});
+    const int x = box.x + (box.width - fitted_w) / 2;
+    const int y = box.y + (box.height - fitted_h) / 2;
+    fitted.copyTo(canvas(cv::Rect(x, y, fitted_w, fitted_h)));
 }
 
 float Average(const std::vector<float>& values) {
@@ -162,7 +126,102 @@ float Average(const std::vector<float>& values) {
     return sum / static_cast<float>(values.size());
 }
 
+void ReplaceAll(std::string& text, const std::string& from, const std::string& to) {
+    size_t pos = 0;
+    while ((pos = text.find(from, pos)) != std::string::npos) {
+        text.replace(pos, from.size(), to);
+        pos += to.size();
+    }
+}
+
 }  // namespace
+
+std::string ToDisplayText(const std::string& text) {
+    std::string out = text;
+    ReplaceAll(out, "\xE2\x80\x98", "'");
+    ReplaceAll(out, "\xE2\x80\x99", "'");
+    ReplaceAll(out, "\xE2\x80\x9C", "\"");
+    ReplaceAll(out, "\xE2\x80\x9D", "\"");
+    ReplaceAll(out, "\xE2\x80\x93", "-");
+    ReplaceAll(out, "\xE2\x80\x94", "-");
+    ReplaceAll(out, "\xE2\x80\xA6", "...");
+    ReplaceAll(out, "\xC2\xA0", " ");
+    std::string ascii;
+    ascii.reserve(out.size());
+    for (unsigned char ch : out) {
+        ascii.push_back(ch < 128 ? static_cast<char>(ch) : '?');
+    }
+    return ascii;
+}
+
+std::vector<std::string> WrapLines(const std::string& text, int max_chars, int max_lines,
+                                   bool* truncated) {
+    std::vector<std::string> lines;
+    if (truncated != nullptr) {
+        *truncated = false;
+    }
+    if (max_chars < 1 || max_lines < 1) {
+        if (truncated != nullptr) {
+            *truncated = !text.empty();
+        }
+        return lines;
+    }
+
+    std::istringstream words(ToDisplayText(text));
+    std::string word;
+    std::string line;
+    while (words >> word) {
+        while (static_cast<int>(word.size()) > max_chars) {
+            if (!line.empty()) {
+                lines.push_back(line);
+                line.clear();
+                if (static_cast<int>(lines.size()) >= max_lines) {
+                    if (truncated != nullptr) {
+                        *truncated = true;
+                    }
+                    lines.back() = lines.back().substr(0, std::max(0, max_chars - 3)) + "...";
+                    return lines;
+                }
+            }
+            lines.push_back(word.substr(0, static_cast<size_t>(max_chars)));
+            word.erase(0, static_cast<size_t>(max_chars));
+            if (static_cast<int>(lines.size()) >= max_lines) {
+                if (truncated != nullptr) {
+                    *truncated = true;
+                }
+                lines.back() = lines.back().substr(0, std::max(0, max_chars - 3)) + "...";
+                return lines;
+            }
+        }
+        const std::string candidate = line.empty() ? word : line + " " + word;
+        if (static_cast<int>(candidate.size()) > max_chars) {
+            lines.push_back(line);
+            line = word;
+            if (static_cast<int>(lines.size()) >= max_lines) {
+                if (truncated != nullptr) {
+                    *truncated = true;
+                }
+                lines.back() = lines.back().substr(0, std::max(0, max_chars - 3)) + "...";
+                return lines;
+            }
+        } else {
+            line = candidate;
+        }
+    }
+    if (!line.empty()) {
+        if (static_cast<int>(lines.size()) >= max_lines) {
+            if (truncated != nullptr) {
+                *truncated = true;
+            }
+            if (!lines.empty()) {
+                lines.back() = lines.back().substr(0, std::max(0, max_chars - 3)) + "...";
+            }
+            return lines;
+        }
+        lines.push_back(line);
+    }
+    return lines;
+}
 
 cv::Mat RenderConsent(int width, int height) {
     cv::Mat canvas(height, width, CV_8UC3, kBg);
@@ -176,8 +235,10 @@ cv::Mat RenderConsent(int width, int height) {
         "Please review before the camera starts:",
         "  - Processing happens on this device. Raw video is not saved by the app.",
         "  - Derived numbers stay in memory for this session and are discarded on exit.",
-        "  - Nothing is uploaded unless you request an optional LLM Insight.",
-        "  - LLM Insights send pulse, HRV, breathing values, and your prompt to Presage.",
+        "  - While a session runs, SmartSpectra automatically sends pulse, HRV, and",
+        "    breathing numbers to Presage for LLM Insights. Pressing I asks for an extra",
+        "    check-in. There is no documented switch to turn those uploads off.",
+        "  - Raw video and face images are not sent with insights.",
         "  - SDK telemetry is on by default and can be disabled with --disable-telemetry.",
         "  - Telemetry may include device diagnostics, not raw video or vitals values.",
         "  - This is general wellness software, not a medical device. No diagnosis.",
@@ -187,7 +248,7 @@ cv::Mat RenderConsent(int width, int height) {
 
     int y = 150;
     for (const auto& line : lines) {
-        Put(canvas, line, {40, y}, 0.58, kText);
+        Put(canvas, line, {40, y}, 0.56, kText);
         y += 32;
     }
     return canvas;
@@ -210,7 +271,7 @@ cv::Mat RenderReady(const AppState& state, int width, int height) {
     Put(canvas, "Sit still, keep your face and upper chest in frame, and use even lighting.",
         {40, 430}, 0.52, kMuted);
     if (!state.error_text.empty()) {
-        DrawWrapped(canvas, state.error_text, {40, 470, width - 80, 120}, 0.55, kPulse);
+        DrawWrapped(canvas, state.error_text, {40, 470, width - 80, 140}, 0.55, kPulse);
     }
     return canvas;
 }
@@ -244,7 +305,12 @@ cv::Mat RenderFrame(const AppState& state, int width, int height) {
         Put(canvas, cue, {40, 240}, 0.62, kCalm);
         Put(canvas, "These numbers are informational wellness signals, not medical results.",
             {40, 290}, 0.55, kMuted);
-        DrawWrapped(canvas, state.insight_text, {40, 330, width - 80, 280}, 0.55, kText);
+        if (!state.error_text.empty()) {
+            DrawWrapped(canvas, state.error_text, {40, 320, width - 80, 90}, 0.52, kPulse);
+            DrawWrapped(canvas, state.insight_text, {40, 420, width - 80, 280}, 0.55, kText);
+        } else {
+            DrawWrapped(canvas, state.insight_text, {40, 330, width - 80, 360}, 0.55, kText);
+        }
         Put(canvas, "SPACE  New session     Q  Quit", {40, height - 40}, 0.65, kCalm, 1);
         return canvas;
     }
@@ -257,9 +323,7 @@ cv::Mat RenderFrame(const AppState& state, int width, int height) {
     const cv::Rect preview_rect(24, 56, 700, 440);
     DrawPanel(canvas, preview_rect);
     if (!state.preview_bgr.empty()) {
-        cv::Mat fitted;
-        cv::resize(state.preview_bgr, fitted, preview_rect.size());
-        fitted.copyTo(canvas(preview_rect));
+        DrawLetterboxed(canvas, preview_rect, state.preview_bgr);
     } else {
         Put(canvas, "Waiting for camera frames", {preview_rect.x + 190, preview_rect.y + 220}, 0.7,
             kMuted);
@@ -309,18 +373,19 @@ cv::Mat RenderFrame(const AppState& state, int width, int height) {
     DrawTrace(canvas, {44, 550, 660, 144}, state.pulse_trace, kPulse);
 
     DrawPanel(canvas, {right, 512, 632, 200});
-    Put(canvas, "LLM Insight  (I to ask)", {right + 20, 538}, 0.5, kMuted);
+    Put(canvas, "LLM Insight", {right + 20, 538}, 0.5, kMuted);
     DrawWrapped(canvas, state.insight_text, {right + 20, 548, 592, 148}, 0.48, kText);
 
     if (!state.error_text.empty()) {
-        cv::rectangle(canvas, cv::Rect(24, 728, width - 48, 40), cv::Scalar(40, 40, 160), cv::FILLED);
-        Put(canvas, state.error_text, {36, 754}, 0.52, kText);
+        cv::rectangle(canvas, cv::Rect(24, 720, width - 48, 52), cv::Scalar(40, 40, 160), cv::FILLED);
+        DrawWrapped(canvas, state.error_text, {36, 716, width - 72, 52}, 0.48, kText);
     } else {
         Put(canvas, "SPACE end session    I insight    Q quit     Wellness use only, not medical advice",
             {24, 754}, 0.52, kMuted);
     }
-    Put(canvas, "Camera frames stay on this device. Insights send numeric vitals only if requested.",
-        {24, 800}, 0.5, kMuted);
+    Put(canvas,
+        "Camera frames stay on this device. Sessions upload pulse, HRV, and breathing for insights.",
+        {24, 800}, 0.48, kMuted);
     return canvas;
 }
 

@@ -4,11 +4,14 @@
 #include <mutex>
 #include <string>
 
+#include <smartspectra/messages/insights.pb.h>
 #include <smartspectra/smartspectra.h>
 
 #include "app_state.hpp"
 
 namespace mindful {
+
+void ApplyInsightToState(AppState& state, const presage::smartspectra::Insight& insight);
 
 class Session {
 public:
@@ -30,16 +33,19 @@ public:
     void TickClock();
     void ClearError();
     void SetError(const std::string& error);
+    void SetInsightText(const std::string& text);
 
 private:
-    void BindCallbacks();
-    void ApplyMetrics(const presage::smartspectra::Metrics& metrics);
-    static void PushTrace(std::deque<TracePoint>& dest, int64_t ts, float value, size_t max_points);
+    void BindCallbacks(presage::smartspectra::SmartSpectra& sdk);
+    std::shared_ptr<presage::smartspectra::SmartSpectra> CopySdk() const;
+    void ReleaseSdk();
 
     std::string api_key_;
     std::string video_path_;
     bool enable_telemetry_ = true;
-    std::unique_ptr<presage::smartspectra::SmartSpectra> sdk_;
+
+    mutable std::mutex sdk_mutex_;
+    std::shared_ptr<presage::smartspectra::SmartSpectra> sdk_;
 
     mutable std::mutex mutex_;
     AppState state_;
