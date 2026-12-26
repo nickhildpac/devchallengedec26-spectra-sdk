@@ -39,6 +39,25 @@ if(UNIX AND NOT APPLE)
     target_compile_definitions(mindful_moments PRIVATE MINDFUL_USE_X11)
 endif()
 
+# SmartSpectra keeps its device key in the macOS Keychain, which needs a signed
+# app bundle with a provisioning profile. scripts/build-macos.sh sets the team.
+set(MINDFUL_TEAM_ID "" CACHE STRING "Apple Development team ID for the signed macOS app")
+set(MINDFUL_BUNDLE_ID "" CACHE STRING "Bundle identifier for the signed macOS app")
+if(APPLE AND MINDFUL_TEAM_ID)
+    if(NOT CMAKE_GENERATOR STREQUAL "Xcode" OR NOT MINDFUL_BUNDLE_ID)
+        message(FATAL_ERROR "The signed macOS app needs -G Xcode and MINDFUL_BUNDLE_ID")
+    endif()
+    set_target_properties(mindful_moments PROPERTIES
+        MACOSX_BUNDLE TRUE
+        MACOSX_BUNDLE_INFO_PLIST "${CMAKE_SOURCE_DIR}/macos/Info.plist.in"
+        XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "${MINDFUL_BUNDLE_ID}"
+        XCODE_ATTRIBUTE_DEVELOPMENT_TEAM "${MINDFUL_TEAM_ID}"
+        XCODE_ATTRIBUTE_CODE_SIGN_STYLE "Automatic"
+        XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY "Apple Development"
+        XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS "${CMAKE_SOURCE_DIR}/macos/mindful_moments.entitlements"
+    )
+endif()
+
 add_executable(mindful_tests tests/test_main.cpp ${MINDFUL_SOURCES})
 target_include_directories(mindful_tests PRIVATE src)
 target_link_libraries(mindful_tests PRIVATE
@@ -58,4 +77,4 @@ foreach(target mindful_moments mindful_tests)
     endif()
 endforeach()
 
-install(TARGETS mindful_moments RUNTIME DESTINATION bin)
+install(TARGETS mindful_moments RUNTIME DESTINATION bin BUNDLE DESTINATION .)

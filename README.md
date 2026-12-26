@@ -54,11 +54,19 @@ sudo apt install libopencv-dev
 
 ### macOS (Apple Silicon)
 
+Install [Xcode](https://apps.apple.com/app/xcode/id497799835), open it once, and add your Apple ID under Xcode > Settings > Accounts. Select your team there and use Manage Certificates to add an Apple Development certificate. Then:
+
 ```bash
-brew install smartspectra opencv cmake
+brew tap presage/smartspectra https://github.com/Presage-Security/homebrew-smartspectra
+brew trust --formula presage/smartspectra/smartspectra
+brew install presage/smartspectra/smartspectra opencv cmake
+./scripts/build-macos.sh
+./scripts/run-macos.sh
 ```
 
-See the [macOS quickstart](https://github.com/Presage-Security/SmartSpectra/blob/main/cpp/docs/macos.md) for signing notes. The SDK stores a device key in the Keychain.
+The SDK stores a device key in the Keychain, so sessions only start from an app signed with an Apple Development identity and a provisioning profile. `build-macos.sh` builds and signs that app. If it cannot find your team, pass the team ID as an argument. `run-macos.sh` asks for the API key without saving it and accepts the options listed under [Run](#run).
+
+A plain CMake build works for the unit checks, but its unsigned binary cannot run a session. See the [macOS quickstart](https://github.com/Presage-Security/SmartSpectra/blob/main/cpp/docs/macos.md) for background.
 
 ### Windows
 

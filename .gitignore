@@ -1,5 +1,6 @@
 # Build output
 build/
+build-macos/
 cmake-build-*/
 out/
 *.o
