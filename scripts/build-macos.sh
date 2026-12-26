@@ -19,10 +19,12 @@ if [[ -z "$team" ]]; then
 fi
 bundle_id="${MINDFUL_BUNDLE_ID:-dev.mindful-moments.$(tr '[:upper:]' '[:lower:]' <<<"$team")}"
 
-cmake -S . -B build-macos -G Xcode \
+cmake -S . -B build-macos -G Xcode -DCMAKE_XCODE_GENERATE_SCHEME=ON \
   -DCMAKE_PREFIX_PATH="$(brew --prefix)" \
   -DMINDFUL_TEAM_ID="$team" -DMINDFUL_BUNDLE_ID="$bundle_id"
-cmake --build build-macos --config Release --target mindful_moments -- \
-  -allowProvisioningUpdates
+# Creates the provisioning profile, which registers this Mac with the team.
+xcodebuild -project build-macos/MindfulMoments.xcodeproj -scheme mindful_moments \
+  -configuration Release -destination "platform=macOS,arch=arm64" \
+  -allowProvisioningUpdates -allowProvisioningDeviceRegistration build
 codesign --verify --verbose build-macos/Release/mindful_moments.app
 echo "Built build-macos/Release/mindful_moments.app. Start it with scripts/run-macos.sh"
